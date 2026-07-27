@@ -1,0 +1,208 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+if not player then
+    repeat
+        player = Players.LocalPlayer
+        task.wait()
+    until player
+end
+
+local PlayerGui = player:WaitForChild("PlayerGui", 10)
+if not PlayerGui then
+    warn("PlayerGui failed to load — try re-executing after the game fully loads")
+    return
+end
+
+if not player.Character then
+    player.CharacterAdded:Wait()
+end
+
+-- Positions
+local collectPositions = {
+    CFrame.new(109, -286, 600),
+    CFrame.new(177, -288, 613),
+    CFrame.new(-53, -307, 922),
+    CFrame.new(-63, -307, 922)
+}
+local collectTimes = {0.2, 0.2, 0.2, 9.4}
+local homeCF = CFrame.new(-62, -307, 569)
+
+-- State
+local collecting = false
+local moneyEnabled = false
+local collectIndex = 1
+local lastTime = 0
+
+-- Teleport-home / teleport-back state
+local savedCF = nil
+local atHome = false
+
+-- Clean
+local old = PlayerGui:FindFirstChild("DScript")
+if old then old:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Parent = PlayerGui
+gui.Name = "DScript"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+
+-- Teleport function
+local function tp(cf)
+    local c = player.Character
+    if c and c:FindFirstChild("HumanoidRootPart") then
+        c.HumanoidRootPart.CFrame = cf
+    else
+        warn("Teleport failed: character or HumanoidRootPart missing")
+    end
+end
+
+-- Get current position (returns nil if no character/HRP)
+local function getCurrentCF()
+    local c = player.Character
+    if c and c:FindFirstChild("HumanoidRootPart") then
+        return c.HumanoidRootPart.CFrame
+    end
+    return nil
+end
+
+-- ===== MAIN MENU =====
+local menu = Instance.new("Frame")
+menu.Parent = gui
+menu.Size = UDim2.new(0, 200, 0, 130)
+menu.Position = UDim2.new(0.5, -100, 0.7, -65)
+menu.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+menu.BackgroundTransparency = 0.1
+menu.BorderSizePixel = 0
+menu.Active = true
+menu.Draggable = true
+
+local mcorner = Instance.new("UICorner")
+mcorner.Parent = menu
+mcorner.CornerRadius = UDim.new(0, 10)
+
+-- Title
+local title = Instance.new("TextLabel")
+title.Parent = menu
+title.Size = UDim2.new(1, 0, 0, 28)
+title.Text = "  Controls"
+title.TextColor3 = Color3.fromRGB(200, 200, 220)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+title.BackgroundTransparency = 0.3
+title.BorderSizePixel = 0
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local tcorner = Instance.new("UICorner")
+tcorner.Parent = title
+tcorner.CornerRadius = UDim.new(0, 10)
+
+-- ===== FLOATING COLLECT BUTTON (create BEFORE money button) =====
+local collectBtn = Instance.new("TextButton")
+collectBtn.Parent = gui
+collectBtn.Size = UDim2.new(0, 150, 0, 36)
+collectBtn.Position = UDim2.new(0.5, -75, 0.3, -18)
+collectBtn.Text = "Start Collecting"
+collectBtn.BackgroundColor3 = Color3.fromRGB(200, 170, 50)
+collectBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+collectBtn.Font = Enum.Font.GothamBold
+collectBtn.TextSize = 14
+collectBtn.BorderSizePixel = 0
+collectBtn.Visible = false
+collectBtn.Active = true
+collectBtn.Draggable = true
+
+local ccorner = Instance.new("UICorner")
+ccorner.Parent = collectBtn
+ccorner.CornerRadius = UDim.new(0, 18)
+
+collectBtn.MouseButton1Click:Connect(function()
+    collecting = not collecting
+    if collecting then
+        collectBtn.Text = "Stop Collecting"
+        collectBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+        collectIndex = 1
+        lastTime = tick()
+    else
+        collectBtn.Text = "Start Collecting"
+        collectBtn.BackgroundColor3 = Color3.fromRGB(200, 170, 50)
+    end
+end)
+
+-- ===== BUTTON HELPERS =====
+local function makeBtn(parent, text, pos, color, cb)
+    local b = Instance.new("TextButton")
+    b.Parent = parent
+    b.Size = UDim2.new(1, -16, 0, 28)
+    b.Position = UDim2.new(0, 8, 0, pos)
+    b.Text = text
+    b.BackgroundColor3 = color
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Font = Enum.Font.GothamSemibold
+    b.TextSize = 13
+    b.BorderSizePixel = 0
+    
+    local bc = Instance.new("UICorner")
+    bc.Parent = b
+    bc.CornerRadius = UDim.new(0, 7)
+    
+    b.MouseButton1Click:Connect(cb)
+    return b
+end
+
+-- Money Collect Toggle (now collectBtn already exists)
+local moneyBtn
+moneyBtn = makeBtn(menu, "Enable Money Collect", 35, Color3.fromRGB(50, 120, 200), function()
+    moneyEnabled = not moneyEnabled
+    if moneyEnabled then
+        moneyBtn.Text = "Disable Money Collect"
+        moneyBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+        collectBtn.Visible = true
+    else
+        moneyBtn.Text = "Enable Money Collect"
+        moneyBtn.BackgroundColor3 = Color3.fromRGB(50, 120, 200)
+        collectBtn.Visible = false
+        collecting = false
+        collectBtn.Text = "Start Collecting"
+        collectBtn.BackgroundColor3 = Color3.fromRGB(200, 170, 50)
+    end
+end)
+
+-- Teleport Home / Teleport Back (reusable toggle)
+local homeBtn
+homeBtn = makeBtn(menu, "Teleport to Home", 72, Color3.fromRGB(100, 80, 180), function()
+    if not atHome then
+        local currentCF = getCurrentCF()
+        if currentCF then
+            savedCF = currentCF
+            tp(homeCF)
+            atHome = true
+            homeBtn.Text = "Teleport Back"
+        end
+    else
+        if savedCF then
+            tp(savedCF)
+        end
+        atHome = false
+        homeBtn.Text = "Teleport to Home"
+    end
+end)
+
+-- ===== LOOP =====
+RunService.Stepped:Connect(function()
+    if collecting then
+        local now = tick()
+        local waitTime = collectTimes[collectIndex] or 0.2
+        if now - lastTime >= waitTime then
+            tp(collectPositions[collectIndex])
+            collectIndex = (collectIndex % #collectPositions) + 1
+            lastTime = now
+        end
+    end
+end)
+
+print("Loaded!")
